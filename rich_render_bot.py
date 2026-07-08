@@ -68,6 +68,7 @@ if not TOKEN:
 
 API = f"https://api.telegram.org/bot{TOKEN}"
 MAX_RICH_LEN = 32_768  # Bot API 10.1 rich message limit (UTF-8)
+INLINE_QUERY_LIMIT = 256  # Telegram truncates InlineQuery.query at 256 chars
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("richrender")
@@ -277,16 +278,26 @@ def handle_message(msg: dict) -> None:
 
 def handle_inline_query(iq: dict) -> None:
     """Inline mode: @bot <markdown> -> tap the result to send it rendered."""
-    query = (iq.get("query") or "").strip()
+    raw = iq.get("query") or ""
+    query = raw.strip()
+    # Telegram caps InlineQuery.query at 256 chars and truncates silently, so a
+    # long input arrives here already cut off. Flag it so the render doesn't just
+    # look mysteriously broken; the bot can't recover the lost tail.
+    truncated = len(raw) >= INLINE_QUERY_LIMIT
     results = []
     if query:
         mode = detect_mode(query)
+        title = "Send as Rich Message"
+        description = query[:80]
+        if truncated:
+            title = "⚠️ Truncated — send as Rich Message"
+            description = "Input hit Telegram's 256-char inline limit. Use /render for long content."
         results.append(
             {
                 "type": "article",
                 "id": "render-1",
-                "title": "Send as Rich Message",
-                "description": query[:80],
+                "title": title,
+                "description": description,
                 # InputRichMessageContent (Bot API 10.1) as InputMessageContent
                 "input_message_content": {"rich_message": {mode: query}},
             }
